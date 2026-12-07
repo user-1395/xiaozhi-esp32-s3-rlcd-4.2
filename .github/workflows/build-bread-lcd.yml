@@ -1,0 +1,27 @@
+name: Build Bread LCD ST7735
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v6.0.1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Build bread-compact-wifi-lcd ST7735
+        shell: bash
+        run: |
+          source $IDF_PATH/export.sh
+          python scripts/release.py bread-compact-wifi-lcd \
+            --name bread-compact-wifi-lcd \
+            --language zh-CN \
+            --wake-word nihaoxiaozhi
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaozhi_bread_lcd_st7735
+          path: build/merged-binary.bin
+          if-no-files-found: error
