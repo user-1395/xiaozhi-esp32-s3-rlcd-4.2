@@ -9,6 +9,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <esp_network.h>
+#include <esp_netif.h>
 #include <esp_log.h>
 #include <esp_mac.h>
 #include <utility>
@@ -68,6 +69,40 @@ void WifiBoard::StartNetwork() {
         config.station_hostname = hostname;
     }
     wifi_manager.Initialize(config);
+
+#ifdef CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD
+    // 新板固定静态 IP 192.168.1.60：Initialize() 已建好 sta netif 和事件循环，
+    // StartStation() 还没发 WiFi start，这里停 DHCP 写静态地址，凭证仍来自 NVS。
+    {
+        esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+        if (sta != nullptr) {
+            auto ip4 = [](uint8_t a, uint8_t b, uint8_t c, uint8_t d) -> uint32_t {
+                return (uint32_t)a | ((uint32_t)b << 8) | ((uint32_t)c << 16) | ((uint32_t)d << 24);
+            };
+            esp_netif_ip_info_t info = {};
+            info.ip.addr = ip4(192, 168, 1, 60);
+            info.gw.addr = ip4(192, 168, 1, 1);
+            info.netmask.addr = ip4(255, 255, 255, 0);
+            esp_netif_dhcpc_stop(sta);
+            esp_err_t ip_err = esp_netif_set_ip_info(sta, &info);
+            if (ip_err == ESP_OK) {
+                esp_netif_dns_info_t dns = {};
+                dns.ip.type = IPADDR_TYPE_V4;
+                dns.ip.u_addr.ip4.addr = ip4(223, 5, 5, 5);
+                esp_netif_set_dns_info(sta, ESP_NETIF_DNS_MAIN, &dns);
+                dns.ip.u_addr.ip4.addr = ip4(192, 168, 1, 1);
+                esp_netif_set_dns_info(sta, ESP_NETIF_DNS_BACKUP, &dns);
+                ESP_LOGI(TAG, "StaticIP: 192.168.1.60 gw 192.168.1.1 dns 223.5.5.5");
+            } else {
+                // 万一失败就退回 DHCP，别让设备彻底断网
+                ESP_LOGE(TAG, "StaticIP failed (%s), fallback DHCP", esp_err_to_name(ip_err));
+                esp_netif_dhcpc_start(sta);
+            }
+        } else {
+            ESP_LOGE(TAG, "StaticIP: STA netif not found, fallback DHCP");
+        }
+    }
+#endif
 
     // Set unified event callback - forward to NetworkEvent with SSID data
     wifi_manager.SetEventCallback([this](WifiEvent event, const std::string& data) {
