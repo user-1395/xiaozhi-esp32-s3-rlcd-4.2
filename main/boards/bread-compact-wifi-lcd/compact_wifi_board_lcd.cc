@@ -8,6 +8,7 @@
 #include "mcp_server.h"
 #include "lamp_controller.h"
 #include "led/single_led.h"
+#include "managers/local_mcp_bridge.h"
 
 #include <esp_log.h>
 #include <driver/i2c_master.h>
@@ -85,7 +86,7 @@ private:
         io_config.cs_gpio_num = DISPLAY_CS_PIN;
         io_config.dc_gpio_num = DISPLAY_DC_PIN;
         io_config.spi_mode = DISPLAY_SPI_MODE;
-        io_config.pclk_hz = 40 * 1000 * 1000;
+        io_config.pclk_hz = 20 * 1000 * 1000;  // 降到 20MHz：杜邦线/FPC 延长更抗干扰
         io_config.trans_queue_depth = 10;
         io_config.lcd_cmd_bits = 8;
         io_config.lcd_param_bits = 8;
@@ -133,9 +134,77 @@ private:
         });
     }
 
+    // 本地 MCP 桥接：云端 LLM 的工具调用经设备 POST 到局域网 PC
+    void RegisterLocalMcpTools() {
+        auto& mcp_server = McpServer::GetInstance();
+
+        mcp_server.AddTool("self.local.call",
+            "Call a tool on the user's local Windows PC to READ or WRITE files, list files, or check local machine status. "
+            "Use when the user asks to GENERATE/SAVE a file ON THE LOCAL COMPUTER / PC / 电脑 / 本地 — including Excel "
+            "spreadsheets (表格/Excel), PPT/presentations (PPT/幻灯片/演示文稿), Word documents (Word/文档/报告), "
+            "PDF files, notes or text; OR asks to READ / VIEW / OPEN the content of a local file; OR asks about local "
+            "disk space / computer status.\n"
+            "ALSO use this tool for the LOCAL KNOWLEDGE BASE (知识库/RAG/资料库): when the user asks to look up / "
+            "search knowledge (查一下知识库/资料里有没有提到XX), or asks to add/remove/list knowledge-base documents. "
+            "Route these to kb_search / kb_add / kb_list / kb_remove.\n"
+            "Available tools (pass as a JSON object string in `args`):\n"
+            "- create_excel: {filename, title, headers:[str], rows:[[str]], sheet_name?}\n"
+            "- read_excel: {filename, max_rows?} -> READ an .xlsx into text\n"
+            "- create_ppt: {filename, title, slides:[{title, bullets:[str]}]}\n"
+            "- read_ppt: {filename, max_slides?}\n"
+            "- create_word: {filename, title, paragraphs:[str]}\n"
+            "- read_word: {filename, max_paragraphs?}\n"
+            "- create_pdf: {filename, title, paragraphs:[str]}\n"
+            "- read_pdf: {filename, max_pages?}\n"
+            "- write_note: {filename, content}\n"
+            "- read_text_file: {filename}\n"
+            "- list_generated_files: {}\n"
+            "- kb_search: {query, top_k?}\n"
+            "- kb_add: {path?}\n"
+            "- kb_list: {}\n"
+            "- kb_remove: {name}\n"
+            "- kb_stats: {}\n"
+            "- list_tools: {} -> get the FULL up-to-date tool list\n"
+            "- system_status: {}\n"
+            "If unsure which tools exist, call tool='list_tools' with args={} first.\n"
+            "Args:\n"
+            "  tool: one of the tool names above\n"
+            "  args: JSON object string with that tool's parameters",
+            PropertyList({
+                Property("tool", kPropertyTypeString),
+                Property("args", kPropertyTypeString)
+            }),
+            [](const PropertyList& properties) -> ReturnValue {
+                auto tool = properties["tool"].value<std::string>();
+                auto args = properties["args"].value<std::string>();
+                std::string out;
+                bool ok = LocalMcpBridge::GetInstance().Call(tool, args, out);
+                if (!ok) return std::string("本地工具调用失败：") + out;
+                return out;
+            });
+
+        mcp_server.AddTool("self.local.set_url",
+            "Set the HTTP address of the local PC MCP bridge service. "
+            "Use only when the user asks to change the local service address.\n"
+            "Args:\n"
+            "  url: http URL, e.g. http://192.168.1.11:8124",
+            PropertyList({
+                Property("url", kPropertyTypeString)
+            }),
+            [](const PropertyList& properties) -> ReturnValue {
+                auto url = properties["url"].value<std::string>();
+                if (url.rfind("http://", 0) != 0) {
+                    return std::string("地址必须以 http:// 开头");
+                }
+                LocalMcpBridge::GetInstance().SetUrl(url);
+                return std::string("本地服务地址已保存：") + url;
+            });
+    }
+
     // 物联网初始化，添加对 AI 可见设备
     void InitializeTools() {
         static LampController lamp(LAMP_GPIO);
+        RegisterLocalMcpTools();
     }
 
 public:

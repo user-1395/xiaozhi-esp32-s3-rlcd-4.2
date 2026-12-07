@@ -6,6 +6,11 @@
 #define AUDIO_INPUT_SAMPLE_RATE  16000
 #define AUDIO_OUTPUT_SAMPLE_RATE 24000
 
+// 本地 MCP 桥接：云端 LLM 工具调用经设备转发到局域网 PC。
+// 8123 已让给 Home Assistant，本地 MCP 服务桥接端口为 8124。
+// 运行时可用 MCP 工具 self.local.set_url 热改（持久化在 NVS namespace "local_mcp"）。
+#define LOCAL_MCP_URL "http://192.168.1.11:8124"
+
 // 如果使用 Duplex I2S 模式，请注释下面一行
 #define AUDIO_I2S_METHOD_SIMPLEX
 
