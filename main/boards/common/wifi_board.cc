@@ -10,6 +10,8 @@
 #include <freertos/task.h>
 #include <esp_network.h>
 #include <esp_netif.h>
+#include <esp_event.h>
+#include <esp_wifi.h>
 #include <esp_log.h>
 #include <esp_mac.h>
 #include <utility>
@@ -23,6 +25,40 @@
 #endif
 
 static const char *TAG = "WifiBoard";
+
+#ifdef CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD
+// 新板固定静态 IP 192.168.1.60。sta netif 在 StartStation() 里才创建，
+// 所以挂在 WIFI_EVENT_STA_START 上设地址，早于 DHCP 拿 IP。
+static void OnWifiStaStartStaticIp(void* arg, esp_event_base_t base,
+                                   int32_t id, void* data) {
+    esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (sta == nullptr) {
+        ESP_LOGE(TAG, "StaticIP: STA netif not found, fallback DHCP");
+        return;
+    }
+    auto ip4 = [](uint8_t a, uint8_t b, uint8_t c, uint8_t d) -> uint32_t {
+        return (uint32_t)a | ((uint32_t)b << 8) | ((uint32_t)c << 16) | ((uint32_t)d << 24);
+    };
+    esp_netif_ip_info_t info = {};
+    info.ip.addr = ip4(192, 168, 1, 60);
+    info.gw.addr = ip4(192, 168, 1, 1);
+    info.netmask.addr = ip4(255, 255, 255, 0);
+    esp_netif_dhcpc_stop(sta);
+    esp_err_t err = esp_netif_set_ip_info(sta, &info);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "StaticIP failed (%s), fallback DHCP", esp_err_to_name(err));
+        esp_netif_dhcpc_start(sta);
+        return;
+    }
+    esp_netif_dns_info_t dns = {};
+    dns.ip.type = IPADDR_TYPE_V4;
+    dns.ip.u_addr.ip4.addr = ip4(223, 5, 5, 5);
+    esp_netif_set_dns_info(sta, ESP_NETIF_DNS_MAIN, &dns);
+    dns.ip.u_addr.ip4.addr = ip4(192, 168, 1, 1);
+    esp_netif_set_dns_info(sta, ESP_NETIF_DNS_BACKUP, &dns);
+    ESP_LOGI(TAG, "StaticIP: 192.168.1.60 gw 192.168.1.1 dns 223.5.5.5");
+}
+#endif
 
 // Connection timeout in seconds
 static constexpr int CONNECT_TIMEOUT_SEC = 30;
@@ -71,36 +107,11 @@ void WifiBoard::StartNetwork() {
     wifi_manager.Initialize(config);
 
 #ifdef CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI_LCD
-    // 新板固定静态 IP 192.168.1.60：Initialize() 已建好 sta netif 和事件循环，
-    // StartStation() 还没发 WiFi start，这里停 DHCP 写静态地址，凭证仍来自 NVS。
-    {
-        esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-        if (sta != nullptr) {
-            auto ip4 = [](uint8_t a, uint8_t b, uint8_t c, uint8_t d) -> uint32_t {
-                return (uint32_t)a | ((uint32_t)b << 8) | ((uint32_t)c << 16) | ((uint32_t)d << 24);
-            };
-            esp_netif_ip_info_t info = {};
-            info.ip.addr = ip4(192, 168, 1, 60);
-            info.gw.addr = ip4(192, 168, 1, 1);
-            info.netmask.addr = ip4(255, 255, 255, 0);
-            esp_netif_dhcpc_stop(sta);
-            esp_err_t ip_err = esp_netif_set_ip_info(sta, &info);
-            if (ip_err == ESP_OK) {
-                esp_netif_dns_info_t dns = {};
-                dns.ip.type = IPADDR_TYPE_V4;
-                dns.ip.u_addr.ip4.addr = ip4(223, 5, 5, 5);
-                esp_netif_set_dns_info(sta, ESP_NETIF_DNS_MAIN, &dns);
-                dns.ip.u_addr.ip4.addr = ip4(192, 168, 1, 1);
-                esp_netif_set_dns_info(sta, ESP_NETIF_DNS_BACKUP, &dns);
-                ESP_LOGI(TAG, "StaticIP: 192.168.1.60 gw 192.168.1.1 dns 223.5.5.5");
-            } else {
-                // 万一失败就退回 DHCP，别让设备彻底断网
-                ESP_LOGE(TAG, "StaticIP failed (%s), fallback DHCP", esp_err_to_name(ip_err));
-                esp_netif_dhcpc_start(sta);
-            }
-        } else {
-            ESP_LOGE(TAG, "StaticIP: STA netif not found, fallback DHCP");
-        }
+    // 事件循环已由 Initialize() 建好，WiFi 还没 start，此处注册正好赶上 STA_START。
+    esp_err_t reg_err = esp_event_handler_instance_register(
+        WIFI_EVENT, WIFI_EVENT_STA_START, OnWifiStaStartStaticIp, nullptr, nullptr);
+    if (reg_err != ESP_OK) {
+        ESP_LOGE(TAG, "StaticIP: register failed (%s)", esp_err_to_name(reg_err));
     }
 #endif
 
