@@ -16,6 +16,7 @@
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
 #include <driver/spi_common.h>
+#include <vector>
 
 #if defined(LCD_TYPE_ILI9341_SERIAL)
 #include "esp_lcd_ili9341.h"
@@ -116,6 +117,23 @@ private:
         esp_lcd_panel_invert_color(panel, DISPLAY_INVERT_COLOR);
         esp_lcd_panel_swap_xy(panel, DISPLAY_SWAP_XY);
         esp_lcd_panel_mirror(panel, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
+
+        // ST7735 128x160  panels are physically 132x162. LVGL only draws the
+        // logical 128x160 area, leaving the extra 4 columns / 2 rows unwritten.
+        // Their GRAM power-on random value shows as colored noise on the right
+        // and bottom edges. Flush the whole physical panel to white once so the
+        // unused border is clean. Must run after mirror/swap are configured.
+#if defined(CONFIG_LCD_ST7735_128X160)
+        {
+            const int phys_w = 132;
+            const int phys_h = 162;
+            std::vector<uint16_t> line(phys_w, 0xFFFF);
+            for (int y = 0; y < phys_h; y++) {
+                esp_lcd_panel_draw_bitmap(panel, 0, y, phys_w, y + 1, line.data());
+            }
+            ESP_LOGI(TAG, "ST7735 physical border 132x162 flushed to white");
+        }
+#endif
 #ifdef  LCD_TYPE_GC9A01_SERIAL
         panel_config.vendor_config = &gc9107_vendor_config;
 #endif
