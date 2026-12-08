@@ -157,15 +157,19 @@ private:
         auto& mcp_server = McpServer::GetInstance();
 
         mcp_server.AddTool("self.local.call",
-            "Call a tool on the user's local Windows PC to READ or WRITE files, list files, or check local machine status. "
+            "Call a tool on the user's local Windows PC to SEARCH THE INTERNET, READ or WRITE files, list files, or check local machine status. "
             "Use when the user asks to GENERATE/SAVE a file ON THE LOCAL COMPUTER / PC / 电脑 / 本地 — including Excel "
             "spreadsheets (表格/Excel), PPT/presentations (PPT/幻灯片/演示文稿), Word documents (Word/文档/报告), "
             "PDF files, notes or text; OR asks to READ / VIEW / OPEN the content of a local file; OR asks about local "
             "disk space / computer status.\n"
+            "ALWAYS use this tool for REAL-TIME / ONLINE information: news, weather, prices, sports, stock quotes, "
+            "latest events, or anything that needs the current internet — route to web_search. The user's cloud service "
+            "has NO general web search; do NOT say you can only search a news database. Use web_search instead.\n"
             "ALSO use this tool for the LOCAL KNOWLEDGE BASE (知识库/RAG/资料库): when the user asks to look up / "
             "search knowledge (查一下知识库/资料里有没有提到XX), or asks to add/remove/list knowledge-base documents. "
             "Route these to kb_search / kb_add / kb_list / kb_remove.\n"
             "Available tools (pass as a JSON object string in `args`):\n"
+            "- web_search: {query, max_results?} -> SEARCH THE LIVE INTERNET for real-time info (新闻/天气/价格/最新消息). Use this for any online query!\n"
             "- create_excel: {filename, title, headers:[str], rows:[[str]], sheet_name?}\n"
             "- read_excel: {filename, max_rows?} -> READ an .xlsx into text\n"
             "- create_ppt: {filename, title, slides:[{title, bullets:[str]}]}\n"
